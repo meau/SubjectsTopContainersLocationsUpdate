@@ -61,9 +61,7 @@ Optional (recommended):
   "baseurl": ".../staff/api",
   "username": "...",
   "password": "...",
-  "repository": 2,
-  "verify_ssl": true,
-  "vocabulary_uri": "/vocabularies/1"
+  "repository": 2
 }
 ```
 
@@ -96,8 +94,6 @@ Optional (recommended):
 - AO lookup = `EAD ID` + `Component ID`
 - location format is strict (`SHELF x.x.X.x`)
 - spreadsheet values are already “authorized”
-- test-instance URIs are **not reused**
-- location URIs **are reusable** (via cache)
 
 ---
 

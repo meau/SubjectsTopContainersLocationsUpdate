@@ -8,12 +8,13 @@ What it does in one run:
 3. Create or find spreadsheet-driven subjects and corporate agents, then link them to archival objects.
 
 Key production choices:
+- No id.loc.gov reconciliation.
 - Spreadsheet values are treated as authorized.
 - Safer append-style writes:
   - fresh GET before each AO/top-container append
   - write only if the target ref is still missing
   - verify location writes by re-GET
-- Location step integrates the newer grouped/cache-based logic from a previous process.
+- Location step integrates the newer grouped/cache-based logic.
 """
 
 from __future__ import annotations
@@ -734,6 +735,64 @@ def find_agent_corporate_by_authority_id(ctx: RunContext, authority_id: str) -> 
     return ctx.agent_by_authority_cache[authority_id]
 
 
+
+def normalize_exact_match_text(value: str) -> str:
+    return WS_RE.sub(" ", norm_cell(value)).strip()
+
+
+def find_exact_subject_match(ctx: RunContext, term: str, term_type: str) -> Optional[str]:
+    term_norm = normalize_exact_match_text(term)
+    term_type_norm = normalize_subject_term_type(term_type)
+
+    results = repo_search(
+        ctx.client,
+        ctx.repo_id,
+        f'title:"{term}"',
+        ["subject"],
+        page_size=25,
+    )
+
+    for result in results:
+        uri = result.get("uri")
+        if not uri:
+            continue
+        subj = get_json(ctx.client, uri)
+        terms = subj.get("terms") or []
+        if len(terms) != 1:
+            continue
+        subj_term = normalize_exact_match_text(terms[0].get("term", ""))
+        subj_type = normalize_subject_term_type(terms[0].get("term_type", ""))
+        if subj_term == term_norm and subj_type == term_type_norm:
+            return uri
+
+    return None
+
+
+def find_exact_agent_corporate_match(ctx: RunContext, name: str) -> Optional[str]:
+    name_norm = normalize_exact_match_text(name)
+
+    results = repo_search(
+        ctx.client,
+        ctx.repo_id,
+        f'title:"{name}"',
+        ["agent_corporate_entity"],
+        page_size=25,
+    )
+
+    for result in results:
+        uri = result.get("uri")
+        if not uri:
+            continue
+        agent = get_json(ctx.client, uri)
+        for name_record in agent.get("names") or []:
+            primary_name = normalize_exact_match_text(name_record.get("primary_name", ""))
+            sort_name = normalize_exact_match_text(name_record.get("sort_name", ""))
+            if name_norm and (primary_name == name_norm or sort_name == name_norm):
+                return uri
+
+    return None
+
+
 def create_subject(ctx: RunContext, term: str, term_type: str, source: str, authority_id: str) -> Tuple[str, bool]:
     payload = {
         "jsonmodel_type": "subject",
@@ -784,7 +843,7 @@ def create_subject(ctx: RunContext, term: str, term_type: str, source: str, auth
 def ensure_subject(ctx: RunContext, term: str, term_type: str, sheet_source: str, authority_id: str = "") -> Tuple[str, bool]:
     existing_uri = find_subject_by_authority_id(ctx, authority_id) if authority_id else None
     if not existing_uri:
-        existing_uri = find_subject_by_title(ctx, term)
+        existing_uri = find_exact_subject_match(ctx, term, term_type)
 
     desired_source = normalize_subject_source(sheet_source)
     if existing_uri:
@@ -834,7 +893,7 @@ def create_agent_corporate(ctx: RunContext, name: str, authority_id: str, name_s
 def ensure_corporate_agent(ctx: RunContext, name: str, authority_id: str = "") -> Tuple[str, bool]:
     existing_uri = find_agent_corporate_by_authority_id(ctx, authority_id) if authority_id else None
     if not existing_uri:
-        existing_uri = find_agent_corporate_by_title(ctx, name)
+        existing_uri = find_exact_agent_corporate_match(ctx, name)
 
     if existing_uri:
         agent = get_json(ctx.client, existing_uri)
@@ -1242,7 +1301,7 @@ def process_subjects_agents_step(
             if ctx.config.dry_run:
                 subj_uri = find_subject_by_authority_id(ctx, authority_id) if authority_id else None
                 if not subj_uri:
-                    subj_uri = find_subject_by_title(ctx, term)
+                    subj_uri = find_exact_subject_match(ctx, term, term_type)
                 created = subj_uri is None
                 if created:
                     subj_uri = f"/subjects/DRY_RUN_{i}_{idx}"
@@ -1264,7 +1323,7 @@ def process_subjects_agents_step(
             if ctx.config.dry_run:
                 agent_uri = find_agent_corporate_by_authority_id(ctx, authority_id) if authority_id else None
                 if not agent_uri:
-                    agent_uri = find_agent_corporate_by_title(ctx, name)
+                    agent_uri = find_exact_agent_corporate_match(ctx, name)
                 created = agent_uri is None
                 if created:
                     agent_uri = f"/agents/corporate_entities/DRY_RUN_{i}_{idx}"
